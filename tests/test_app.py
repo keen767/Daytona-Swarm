@@ -122,6 +122,18 @@ def test_startup_survives_daytona_being_unreachable(tmp_path):  # replay mode mu
         assert client.post("/api/round1").status_code == 200
 
 
+def test_3d_assets_are_served_locally(make_client):  # 3D view must work with no internet (replay mode)
+    client, _ = make_client()
+    with client:
+        three = client.get("/static/vendor/three.module.min.js")
+        orbit = client.get("/static/vendor/OrbitControls.js")
+        scene = client.get("/static/scene3d.js")
+        page = client.get("/").text
+    assert three.status_code == 200 and 'const t="170"' in three.text[:400]
+    assert orbit.status_code == 200 and scene.status_code == 200
+    assert '"three": "/static/vendor/three.module.min.js"' in page
+
+
 def test_index_is_served(make_client):
     client, _ = make_client()
     with client:

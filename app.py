@@ -14,6 +14,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 
 import llm
 from runner import LocalRunner, make_runner, run_all
@@ -76,6 +77,7 @@ def create_app(runner=None, llm=None, data_dir: Path | None = None) -> FastAPI: 
             await state["runner"].close()
 
     app = FastAPI(title="SwarmForge", lifespan=lifespan)
+    app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
     async def _run(candidates, config):
         t0 = time.perf_counter()
