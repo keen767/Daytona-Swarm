@@ -37,13 +37,26 @@ STRATEGY_BRIEFS = {
                                 "if none, wander.",
 }
 
+COLLISION_RECIPE = (
+    "How collisions work: all robots decide from the same snapshot, then move at once. A move is blocked (and "
+    "costs a collision) if it enters a wall, a cell another robot also enters, a swap, or the cell of a robot that "
+    "stays. Proven fix: read local_view before moving and never enter '#'; never enter a teammate's current cell; "
+    "give lower robot_id the right of way, i.e. never step into a cell that is 4-adjacent to a teammate with a "
+    "lower robot_id. If every safe move is blocked, return 'STAY'.")
+SEARCH_RECIPE = (
+    "Proven search: remember every wall seen in local_view in mem; each tick run BFS over cells not known to be "
+    "walls (stay inside 1..18) from pos to the nearest cell not in shared_visited, preferring cells that are closer "
+    "to you than to any teammate (Manhattan distance) so robots split the map; step along that path. If a 'T' is "
+    "visible, go to it first.")
+
 MUTATION_FOCI = [
-    ("collision_free", "Eliminate robot-to-robot and wall collisions. Never step into a wall ('#') or a cell a "
-                       "teammate occupies or could also enter this tick (give way to lower robot_id)."),
-    ("low_overlap", "Cut duplicate visits and overlap: split the map between robots so nobody re-walks cells "
-                    "already in shared_visited, and plan paths (BFS) to the nearest unexplored cell."),
-    ("fault_tolerant", "Stay effective if a teammate goes offline mid-run: it disappears from `teammates`, so "
-                       "re-divide its unexplored area among the robots still listed."),
+    ("collision_free", "Eliminate robot-to-robot and wall collisions while keeping the search behaviour. "
+                       + COLLISION_RECIPE),
+    ("low_overlap", "Cut duplicate visits and overlap between robots and reach every victim sooner. "
+                    + SEARCH_RECIPE + " " + COLLISION_RECIPE),
+    ("fault_tolerant", "Stay effective if a teammate goes offline mid-run: it simply disappears from `teammates`, "
+                       "so the 'closer to me than to any teammate' split re-divides its area automatically. "
+                       + SEARCH_RECIPE + " " + COLLISION_RECIPE),
 ]
 
 CONTRACT = """You write Python controllers for a multi-robot search-and-rescue swarm.
@@ -125,10 +138,11 @@ def _no_thinking() -> dict:
     return {"enable_thinking": False}  # Qwen Cloud (DashScope)
 
 
-async def _ask(client, model: str, user_prompt: str, name: str, timeout: float = 45) -> tuple[str, str]:
+async def _ask(client, model: str, user_prompt: str, name: str, timeout: float = 45,
+               temperature: float = 0.7) -> tuple[str, str]:
     try:
         resp = await client.chat.completions.create(
-            model=model, temperature=0.7, max_tokens=3000, extra_body=_no_thinking(), timeout=timeout,
+            model=model, temperature=temperature, max_tokens=3000, extra_body=_no_thinking(), timeout=timeout,
             messages=[{"role": "system", "content": CONTRACT}, {"role": "user", "content": user_prompt}])
         code = clean_code(resp.choices[0].message.content)
         if validate(code):
@@ -156,7 +170,8 @@ async def mutate(client, model: str, top: list[dict], n: int = 3) -> list[tuple[
     calls = []
     for focus, instruction in MUTATION_FOCI[:n]:
         prompt = (f"These controllers were tested in parallel sandboxes. Results and failure logs:\n\n{evidence}\n\n"
-                  f"Write an improved controller that keeps what scores well and fixes the observed failures. "
+                  f"Start from the best controller above and change only what is needed to fix its observed "
+                  f"failures; keep everything that already scores well. "
                   f"Main goal for this variant: {instruction}")
-        calls.append(_ask(client, model, prompt, f"{focus}_v2", MUTATE_TIMEOUT_S))
+        calls.append(_ask(client, model, prompt, f"{focus}_v2", MUTATE_TIMEOUT_S, temperature=0.4))
     return list(await asyncio.gather(*calls))

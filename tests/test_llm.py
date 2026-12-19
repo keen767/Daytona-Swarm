@@ -114,3 +114,14 @@ async def test_mutations_get_a_longer_timeout_than_round1():  # rewrites include
     await mutate(fake, "m", top, n=1)
     assert fake.calls[0]["timeout"] == llm.ROUND1_TIMEOUT_S == 45
     assert fake.calls[-1]["timeout"] == llm.MUTATE_TIMEOUT_S == 75
+
+
+async def test_mutation_prompts_carry_a_concrete_fix_recipe():
+    fake = FakeClient(GOOD)
+    top = [{"strategy_name": "a", "code": "CODE_A", "score": 1, "collisions": 30, "duplicate_visits": 9,
+            "targets_found": 5, "fail_summary": "30 collisions"}]
+    await mutate(fake, "m", top, n=3)
+    prompts = [" ".join(m["content"] for m in c["messages"]) for c in fake.calls]
+    assert "right of way" in prompts[0] and "BFS" in prompts[1] and "teammates" in prompts[2]
+    assert all("Start from the best controller" in p for p in prompts)
+    assert all(c["temperature"] == 0.4 for c in fake.calls)
