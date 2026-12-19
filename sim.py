@@ -249,7 +249,7 @@ def evaluate(choose_move, walls=(), kill_robot=None, noise: float = 0.0, seeds=S
     return out
 
 
-def _crashed(error: str, walls=()) -> dict:
+def crashed_result(error: str, walls=()) -> dict:
     out = {"status": "crashed", "error": error, "score": 0, "total_targets": NUM_TARGETS,
            "seed_scores": [], "fail_summary": f"Controller failed: {error}", "frames": [],
            "map": _map_json(generate_map(SEEDS[0], walls))}
@@ -276,7 +276,7 @@ def main(argv) -> int:
                            noise=float(cfg.get("noise") or 0.0))
     except Exception as e:  # noqa: BLE001 - any controller failure becomes a crashed result
         traceback.print_exc(file=sys.stderr)
-        out = _crashed(f"{type(e).__name__}: {e}", walls)
+        out = crashed_result(f"{type(e).__name__}: {e}", walls)
     out["strategy_name"] = cfg.get("strategy_name", "unknown")
     print(json.dumps(out))
     return 0

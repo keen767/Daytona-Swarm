@@ -1,6 +1,6 @@
 fastapi
 uvicorn
-daytona
+daytona[v0-sdk]
 openai
 python-dotenv
 pytest
