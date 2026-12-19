@@ -151,8 +151,8 @@
       <section class="panel">
         <h2>Best swarm per round</h2>
         <div class="compare">
-          <div><b id="best-r1">–</b>Round 1</div>
-          <div><b id="best-r2">–</b>Round 2</div>
+          <div><b id="best-r1">–</b>Round 1<br><span id="time-r1"></span></div>
+          <div><b id="best-r2">–</b>Round 2<br><span id="time-r2"></span></div>
         </div>
         <div id="delta" class="delta"></div>
         <p class="note">Round 2 keeps Round 1's winner unchanged and adds three Qwen rewrites aimed at its failures.</p>
@@ -375,11 +375,23 @@
     updateButtons();
   }
 
+  const bestRun = (results) => (results || []).filter(r => r.status === "completed").sort((a, b) => b.score - a.score)[0];
+  const rescueLine = (r) => r ? `${r.targets_found}/${r.total_targets} victims in ${r.ticks} ticks` : "";
+  const noAI = (results) => results && results.length &&
+    results.filter(r => !/^elite_|^baseline_/.test(r.strategy_name)).every(r => /_fallback$/.test(r.strategy_name));
+
   function updateCompare() {
     const b1 = bestOf(state.round1), b2 = bestOf(state.round2);
     $("best-r1").textContent = b1 == null ? "–" : fmt(b1);
     $("best-r2").textContent = b2 == null ? "–" : fmt(b2);
+    $("time-r1").textContent = rescueLine(bestRun(state.round1));
+    $("time-r2").textContent = rescueLine(bestRun(state.round2));
     const d = $("delta");
+    if (noAI(state.round1) && (!state.round2 || noAI(state.round2))) {
+      d.textContent = `No AI-written code ran: ${state.brain} could not be reached, so every slot used the built-in baseline. Fix the API key or endpoint, then run Round 1 again.`;
+      d.className = "delta down";
+      return;
+    }
     if (b1 == null || b2 == null) { d.textContent = ""; d.className = "delta"; return; }
     if (b2 > b1) {
       d.textContent = `Evolution added ${fmt(b2 - b1)} points (${b1 > 0 ? Math.round(100 * (b2 - b1) / b1) : 0}% better)`;
