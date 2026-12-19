@@ -94,3 +94,23 @@ def test_llm_client_fails_fast_on_stage(monkeypatch):  # review #6
     monkeypatch.setenv("LLM_PROVIDER", "qwen")
     client, _ = make_client()
     assert client.timeout == 40 and client.max_retries == 0
+
+
+@pytest.mark.parametrize("provider", ["nosana", "qwen"])
+async def test_thinking_mode_is_disabled(monkeypatch, provider):  # thinking models burn the token budget on reasoning
+    monkeypatch.setenv("LLM_PROVIDER", provider)
+    fake = FakeClient(GOOD)
+    await generate_round1(fake, "m")
+    body = fake.calls[0]["extra_body"]
+    flag = body["chat_template_kwargs"]["enable_thinking"] if provider == "nosana" else body["enable_thinking"]
+    assert flag is False
+
+
+async def test_mutations_get_a_longer_timeout_than_round1():  # rewrites include two controllers' code: slower
+    fake = FakeClient(GOOD)
+    await generate_round1(fake, "m")
+    top = [{"strategy_name": "a", "code": "C", "score": 1, "collisions": 0, "duplicate_visits": 0,
+            "targets_found": 5, "fail_summary": "x"}]
+    await mutate(fake, "m", top, n=1)
+    assert fake.calls[0]["timeout"] == llm.ROUND1_TIMEOUT_S == 45
+    assert fake.calls[-1]["timeout"] == llm.MUTATE_TIMEOUT_S == 75

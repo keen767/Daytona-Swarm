@@ -20,6 +20,10 @@ log = logging.getLogger("swarmforge.llm")
 
 FALLBACK_SRC = (Path(__file__).resolve().parent / "fallback_controller.py").read_text(encoding="utf-8")
 
+# Per-call LLM timeouts (seconds). Rewrites carry two controllers' code in the prompt, so they take longer.
+ROUND1_TIMEOUT_S = 45
+MUTATE_TIMEOUT_S = 75
+
 STRATEGIES = ["frontier_repulsion", "sector_partition", "pheromone_trail", "greedy_nearest_unvisited"]
 
 STRATEGY_BRIEFS = {
@@ -114,10 +118,17 @@ def make_client() -> tuple[AsyncOpenAI, str]:
     return AsyncOpenAI(api_key=key, base_url=url, timeout=40, max_retries=0), model
 
 
-async def _ask(client, model: str, user_prompt: str, name: str) -> tuple[str, str]:
+def _no_thinking() -> dict:
+    """Qwen3-style models think before answering; for code generation that only burns time and tokens."""
+    if os.environ.get("LLM_PROVIDER", "qwen").lower() == "nosana":
+        return {"chat_template_kwargs": {"enable_thinking": False}}  # vLLM / OpenAI-compatible servers
+    return {"enable_thinking": False}  # Qwen Cloud (DashScope)
+
+
+async def _ask(client, model: str, user_prompt: str, name: str, timeout: float = 45) -> tuple[str, str]:
     try:
         resp = await client.chat.completions.create(
-            model=model, temperature=0.7, max_tokens=3000,
+            model=model, temperature=0.7, max_tokens=3000, extra_body=_no_thinking(), timeout=timeout,
             messages=[{"role": "system", "content": CONTRACT}, {"role": "user", "content": user_prompt}])
         code = clean_code(resp.choices[0].message.content)
         if validate(code):
@@ -131,7 +142,7 @@ async def _ask(client, model: str, user_prompt: str, name: str) -> tuple[str, st
 async def generate_round1(client, model: str) -> list[tuple[str, str]]:
     prompts = [(s, f"Strategy to implement: {STRATEGY_BRIEFS[s]}\nKeep it deliberately simple and true to "
                    f"this one idea; do not blend in other strategies.") for s in STRATEGIES]
-    return list(await asyncio.gather(*(_ask(client, model, p, s) for s, p in prompts)))
+    return list(await asyncio.gather(*(_ask(client, model, p, s, ROUND1_TIMEOUT_S) for s, p in prompts)))
 
 
 def _report(entry: dict) -> str:
@@ -147,5 +158,5 @@ async def mutate(client, model: str, top: list[dict], n: int = 3) -> list[tuple[
         prompt = (f"These controllers were tested in parallel sandboxes. Results and failure logs:\n\n{evidence}\n\n"
                   f"Write an improved controller that keeps what scores well and fixes the observed failures. "
                   f"Main goal for this variant: {instruction}")
-        calls.append(_ask(client, model, prompt, f"{focus}_v2"))
+        calls.append(_ask(client, model, prompt, f"{focus}_v2", MUTATE_TIMEOUT_S))
     return list(await asyncio.gather(*calls))
