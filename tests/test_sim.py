@@ -98,6 +98,7 @@ def test_evaluate_contract_is_json():
     assert {"status", "score", "frames", "map", "fail_summary", "total_targets",
             "targets_found", "unique_cells", "collisions", "duplicate_visits", "ticks"} <= out.keys()
     assert out["status"] == "completed" and out["total_targets"] == 5
+    assert out["fail_summary"].startswith("On the map shown: ")  # summary is seed 0; stats are 3-seed means
 
 
 def _run_cli(tmp_path, controller_src):

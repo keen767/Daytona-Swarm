@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SwarmForge</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #EAEFE9;      /* survey-map paper */
+    --paper-2: #F6F8F4;
+    --ink: #1D2B36;        /* slate ink */
+    --ink-soft: #55656F;
+    --wall: #3B4A54;
+    --line: #C9D3CC;
+    --rescue: #F26B1D;     /* safety orange: targets + primary action */
+    --ok: #1E7A4C;
+    --bad: #B42318;
+    --r0: #2B6CB0; --r1: #C2307A; --r2: #0F8C7A; --r3: #C98F00;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 400 15px/1.5 "Barlow", system-ui, sans-serif;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 20px 20px 40px; }
+
+  header { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 28px; margin-bottom: 18px; }
+  h1 {
+    margin: 0; font: 700 44px/0.95 "Barlow Condensed", sans-serif; letter-spacing: -0.01em;
+  }
+  .tagline { margin: 4px 0 0; color: var(--ink-soft); max-width: 46ch; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+  button {
+    font: 600 15px/1 "Barlow", sans-serif; padding: 11px 16px; border-radius: 6px; cursor: pointer;
+    border: 1.5px solid var(--ink); background: var(--paper-2); color: var(--ink);
+  }
+  button.primary { background: var(--rescue); border-color: var(--rescue); color: #fff; }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  button:focus-visible { outline: 3px solid var(--r0); outline-offset: 2px; }
+
+  .status {
+    display: flex; flex-wrap: wrap; gap: 6px 22px; align-items: baseline;
+    padding: 10px 14px; border-left: 4px solid var(--ink); background: var(--paper-2); margin-bottom: 18px;
+  }
+  .status strong { font: 600 20px/1.2 "Barlow Condensed", sans-serif; }
+  .status .meta { color: var(--ink-soft); }
+  .status.busy { border-left-color: var(--rescue); }
+  .status.error { border-left-color: var(--bad); }
+
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+
+  .card { background: var(--paper-2); border: 1px solid var(--line); border-radius: 4px; padding: 12px; }
+  .card.best { border: 2px solid var(--ink); padding: 11px; }
+  .card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .strategy { font: 600 21px/1.1 "Barlow Condensed", sans-serif; }
+  .pill { font-size: 13px; font-weight: 600; padding: 2px 9px; border-radius: 99px; background: var(--line); white-space: nowrap; }
+  .pill.running { background: var(--rescue); color: #fff; }
+  .pill.finished { background: var(--ok); color: #fff; }
+  .pill.crashed { background: var(--bad); color: #fff; }
+  .sbx { color: var(--ink-soft); font-size: 13px; margin: 2px 0 8px; }
+  .sbx b { font-weight: 600; color: var(--ink); }
+  canvas { display: block; width: 100%; aspect-ratio: 1; border-radius: 2px; background: #fff; }
+  .score-row { display: flex; align-items: baseline; gap: 10px; margin-top: 10px; }
+  .score { font: 700 34px/1 "Barlow Condensed", sans-serif; font-variant-numeric: tabular-nums; }
+  .bar { flex: 1; height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--ink); transition: width 0.6s ease; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 8px 0 6px; font-size: 13px; color: var(--ink-soft); }
+  .stats b { display: block; font: 600 18px/1.1 "Barlow Condensed", sans-serif; color: var(--ink); }
+  .summary { font-size: 13px; color: var(--ink-soft); margin: 0; min-height: 2.6em; }
+
+  aside { display: flex; flex-direction: column; gap: 16px; }
+  .panel { background: var(--paper-2); border: 1px solid var(--line); border-radius: 4px; padding: 14px; }
+  .panel h2 { margin: 0 0 8px; font: 600 22px/1.1 "Barlow Condensed", sans-serif; }
+  .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .compare div { font-size: 13px; color: var(--ink-soft); }
+  .compare b { display: block; font: 700 32px/1 "Barlow Condensed", sans-serif; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .delta { margin-top: 8px; font-weight: 600; }
+  .delta.up { color: var(--ok); }
+  .legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+  .legend i { display: inline-block; width: 14px; height: 14px; border-radius: 50%; vertical-align: -2px; margin-right: 8px; }
+  .legend i.t { border-radius: 50%; border: 3px solid var(--rescue); background: transparent; }
+  .legend i.w { border-radius: 2px; background: var(--wall); }
+  .note { font-size: 13px; color: var(--ink-soft); margin: 8px 0 0; }
+  .replay-flag { background: var(--ink); color: var(--paper-2); padding: 2px 8px; border-radius: 4px; font-size: 13px; font-weight: 600; }
+
+  @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
+  @media (max-width: 620px) {
+    .grid { grid-template-columns: 1fr; }
+    h1 { font-size: 36px; }
+    .controls { margin-left: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { .bar > i { transition: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>SwarmForge</h1>
+      <p class="tagline">Qwen writes rescue-swarm controllers. Daytona races each one in its own sandbox. The best swarm evolves from what failed.</p>
+    </div>
+    <div class="controls">
+      <button id="btn-round1" class="primary">Run Round 1</button>
+      <button id="btn-evolve">Evolve with Qwen</button>
+      <button id="btn-kill">Kill robot 2</button>
+      <button id="btn-replay">Replay</button>
+      <button id="btn-export">Export winning policy</button>
+    </div>
+  </header>
+
+  <div id="status" class="status" role="status" aria-live="polite">
+    <strong id="status-main">Connecting to the sandboxes</strong>
+    <span id="status-meta" class="meta"></span>
+  </div>
+
+  <div class="layout">
+    <main class="grid" id="cards"></main>
+    <aside>
+      <section class="panel">
+        <h2>Best swarm per round</h2>
+        <div class="compare">
+          <div><b id="best-r1">–</b>Round 1</div>
+          <div><b id="best-r2">–</b>Round 2</div>
+        </div>
+        <div id="delta" class="delta"></div>
+        <p class="note">Round 2 always carries Round 1's winner unchanged, plus three Qwen rewrites aimed at its failures.</p>
+      </section>
+      <section class="panel">
+        <h2>Reading the map</h2>
+        <ul class="legend">
+          <li><i style="background:var(--r0)"></i>Robot 0 and its trail</li>
+          <li><i style="background:var(--r1)"></i>Robot 1</li>
+          <li><i style="background:var(--r2)"></i>Robot 2</li>
+          <li><i style="background:var(--r3)"></i>Robot 3</li>
+          <li><i class="t"></i>Victim, filled once found</li>
+          <li><i class="w"></i>Wall or rubble</li>
+        </ul>
+        <p class="note">Where trails overlap, robots wasted moves re-searching the same cells.</p>
+      </section>
+      <section class="panel">
+        <h2>Score</h2>
+        <p class="note" style="margin:0">1000 per victim found, 10 per cell explored, minus 50 per collision, 2 per repeated cell and 1 per tick. Averaged over 3 maps; the map shown is the first.</p>
+      </section>
+    </aside>
+  </div>
+</div>
+
+<script>
+(() => {
+  const REPLAY = new URLSearchParams(location.search).get("mode") === "replay";
+  const COLORS = ["#2B6CB0", "#C2307A", "#0F8C7A", "#C98F00"];
+  const TICK_MS = 33;
+  const $ = (id) => document.getElementById(id);
+  const fmt = (n) => Number(n).toLocaleString("en-US");
+  const nice = (s) => (s || "").replace(/_v2$/, "").replace(/^elite_/, "kept: ").replace(/_fallback$/, " (fallback)").replace(/_/g, " ");
+
+  let state = { slots: [], round1: null, round2: null, rerun: null, current: null, brain: "Qwen Cloud" };
+  let view = null;          // { key, label, results }
+  let anim = null;
+
+  // ---------- cards ----------
+  function buildCards(n) {
+    const host = $("cards");
+    host.innerHTML = "";
+    for (let i = 0; i < n; i++) {
+      const el = document.createElement("article");
+      el.className = "card";
+      el.innerHTML = `
+        <div class="card-head"><span class="strategy">Waiting for a controller</span><span class="pill">Ready</span></div>
+        <div class="sbx">Sandbox <b>–</b></div>
+        <canvas width="400" height="400" aria-label="Swarm replay ${i + 1}"></canvas>
+        <div class="score-row"><span class="score">–</span><span class="bar"><i></i></span></div>
+        <div class="stats">
+          <span><b data-k="targets">–</b>victims found</span>
+          <span><b data-k="collisions">–</b>collisions</span>
+          <span><b data-k="dups">–</b>repeat visits</span>
+        </div>
+        <p class="summary"></p>`;
+      host.appendChild(el);
+    }
+  }
+  const card = (i) => $("cards").children[i];
+
+  function setSlotInfo() {
+    state.slots.forEach((s, i) => {
+      const c = card(i); if (!c) return;
+      c.querySelector(".sbx").innerHTML = `Sandbox <b>${s.sandbox_id.slice(0, 8)}</b>, started in ${fmt(s.create_ms)} ms`;
+    });
+  }
+
+  function setPill(c, cls, text) {
+    const p = c.querySelector(".pill"); p.className = "pill " + cls; p.textContent = text;
+  }
+
+  function fillCards(results, maxScore) {
+    const best = Math.max(...results.filter(r => r.status === "completed").map(r => r.score), -Infinity);
+    results.forEach((r, i) => {
+      const c = card(i); if (!c) return;
+      c.classList.toggle("best", r.status === "completed" && r.score === best);
+      c.querySelector(".strategy").textContent = nice(r.strategy_name);
+      c.querySelector(".sbx").innerHTML =
+        `Sandbox <b>${(r.sandbox_id || "").slice(0, 8)}</b>, started in ${fmt(r.create_ms ?? 0)} ms, ran in ${fmt(r.exec_ms ?? 0)} ms`;
+      const crashed = r.status !== "completed";
+      setPill(c, crashed ? "crashed" : "finished", crashed ? "Crashed" : "Finished");
+      c.querySelector(".score").textContent = crashed ? "0" : fmt(r.score);
+      c.querySelector(".bar > i").style.width = crashed ? "0%" : Math.max(2, 100 * r.score / maxScore) + "%";
+      c.querySelector('[data-k="targets"]').textContent = `${r.targets_found}/${r.total_targets}`;
+      c.querySelector('[data-k="collisions"]').textContent = r.collisions;
+      c.querySelector('[data-k="dups"]').textContent = r.duplicate_visits;
+      c.querySelector(".summary").textContent = crashed ? (r.error || r.fail_summary) : r.fail_summary;
+    });
+  }
+
+  // ---------- drawing ----------
+  function prepare(result) {
+    const m = result.map || { size: 20, walls: [], targets: [] };
+    return { map: m, frames: result.frames || [], trails: [[], [], [], []], seen: [new Set(), new Set(), new Set(), new Set()], last: [], crashed: result.status !== "completed", error: result.error };
+  }
+
+  function draw(canvas, p, t) {
+    const ctx = canvas.getContext("2d");
+    const N = p.map.size, cs = canvas.width / N;
+    ctx.fillStyle = "#FFFFFF"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = "#E3E9E4"; ctx.lineWidth = 1;
+    for (let k = 0; k <= N; k++) {
+      ctx.beginPath(); ctx.moveTo(k * cs, 0); ctx.lineTo(k * cs, canvas.height); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, k * cs); ctx.lineTo(canvas.width, k * cs); ctx.stroke();
+    }
+    ctx.fillStyle = "#3B4A54";
+    for (const [x, y] of p.map.walls) ctx.fillRect(x * cs, y * cs, cs, cs);
+
+    const frame = p.frames[Math.min(t, p.frames.length - 1)];
+    // trails: each robot paints the cells it has stood on; overlaps blend
+    ctx.globalAlpha = 0.32;
+    p.trails.forEach((cells, r) => {
+      ctx.fillStyle = COLORS[r];
+      for (const [x, y] of cells) ctx.fillRect(x * cs + 1, y * cs + 1, cs - 2, cs - 2);
+    });
+    ctx.globalAlpha = 1;
+
+    const found = new Set((frame ? frame.found_targets : []).map(([x, y]) => x + "," + y));
+    for (const [x, y] of p.map.targets) {
+      const cx = x * cs + cs / 2, cy = y * cs + cs / 2;
+      ctx.beginPath(); ctx.arc(cx, cy, cs * 0.34, 0, Math.PI * 2);
+      ctx.lineWidth = 3; ctx.strokeStyle = "#F26B1D"; ctx.stroke();
+      if (found.has(x + "," + y)) { ctx.fillStyle = "#F26B1D"; ctx.fill(); }
+    }
+
+    if (frame) {
+      frame.robots.forEach((pos, r) => {
+        if (pos) {
+          p.last[r] = pos;
+          ctx.beginPath(); ctx.arc(pos[0] * cs + cs / 2, pos[1] * cs + cs / 2, cs * 0.42, 0, Math.PI * 2);
+          ctx.fillStyle = COLORS[r]; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.stroke();
+        } else if (p.last[r]) {           // robot went offline: mark where it died
+          const [x, y] = p.last[r]; ctx.strokeStyle = "#B42318"; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.moveTo(x * cs + 4, y * cs + 4); ctx.lineTo(x * cs + cs - 4, y * cs + cs - 4);
+          ctx.moveTo(x * cs + cs - 4, y * cs + 4); ctx.lineTo(x * cs + 4, y * cs + cs - 4); ctx.stroke();
+        }
+      });
+    }
+    if (p.crashed) {
+      ctx.fillStyle = "rgba(29,43,54,0.72)"; ctx.fillRect(0, canvas.height / 2 - 34, canvas.width, 68);
+      ctx.fillStyle = "#fff"; ctx.font = "600 22px Barlow Condensed, sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("Controller crashed in its sandbox", canvas.width / 2, canvas.height / 2 - 4);
+      ctx.font = "15px Barlow, sans-serif";
+      ctx.fillText((p.error || "").slice(0, 52), canvas.width / 2, canvas.height / 2 + 20);
+    }
+  }
+
+  function advanceTrails(p, t) {
+    const f = p.frames[t]; if (!f) return;
+    f.robots.forEach((pos, r) => {
+      if (!pos) return; const k = pos[0] + "," + pos[1];
+      if (!p.seen[r].has(k)) { p.seen[r].add(k); p.trails[r].push(pos); }
+    });
+  }
+
+  function play(results) {
+    if (anim) cancelAnimationFrame(anim);
+    const preps = results.map(prepare);
+    const canvases = results.map((_, i) => card(i)?.querySelector("canvas"));
+    const longest = Math.max(1, ...preps.map(p => p.frames.length));
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let t = reduce ? longest - 1 : 0, lastStep = 0;
+    if (reduce) preps.forEach(p => { for (let k = 0; k < p.frames.length; k++) advanceTrails(p, k); });
+    const step = (now) => {
+      if (now - lastStep >= TICK_MS || reduce) {
+        preps.forEach((p, i) => { if (!reduce) advanceTrails(p, t); if (canvases[i]) draw(canvases[i], p, t); });
+        lastStep = now; t++;
+      }
+      if (t < longest && !reduce) anim = requestAnimationFrame(step);
+    };
+    anim = requestAnimationFrame(step);
+  }
+
+  // ---------- views ----------
+  function bestOf(results) {
+    const ok = (results || []).filter(r => r.status === "completed");
+    return ok.length ? Math.max(...ok.map(r => r.score)) : null;
+  }
+
+  function show(key, label, results) {
+    view = { key, label, results };
+    const all = [state.round1, state.round2, state.rerun && state.rerun.results].flat().filter(Boolean);
+    const maxScore = Math.max(1, ...all.filter(r => r.status === "completed").map(r => r.score));
+    fillCards(results, maxScore);
+    play(results);
+    updateCompare();
+    updateButtons();
+  }
+
+  function updateCompare() {
+    const b1 = bestOf(state.round1), b2 = bestOf(state.round2);
+    $("best-r1").textContent = b1 == null ? "–" : fmt(b1);
+    $("best-r2").textContent = b2 == null ? "–" : fmt(b2);
+    const d = $("delta");
+    if (b1 != null && b2 != null) {
+      const pct = b1 > 0 ? Math.round(100 * (b2 - b1) / b1) : 0;
+      d.textContent = b2 > b1 ? `Evolution added ${fmt(b2 - b1)} points (${pct}% better)` :
+                     "Round 2 matched Round 1: the kept winner is still the best swarm";
+      d.className = "delta" + (b2 > b1 ? " up" : "");
+    } else { d.textContent = ""; }
+  }
+
+  function updateButtons(busy = false) {
+    $("btn-round1").disabled = busy;
+    $("btn-evolve").disabled = busy || !state.round1;
+    $("btn-kill").disabled = busy || !(state.round1 || state.round2);
+    $("btn-replay").disabled = busy || !view;
+    $("btn-export").disabled = busy || REPLAY || !(state.round1 || state.round2);
+    $("btn-evolve").textContent = `Evolve with ${state.brain || "Qwen"}`;
+  }
+
+  function status(main, meta = "", kind = "") {
+    $("status-main").textContent = main;
+    $("status-meta").textContent = meta;
+    $("status").className = "status " + kind;
+  }
+
+  function summaryLine(body, label) {
+    const ok = body.results.filter(r => r.status === "completed").length;
+    const parts = [`${ok} of ${body.results.length} sandboxes finished`];
+    if (body.llm_ms != null) {   // only rounds that asked the LLM for new code
+      const fresh = body.results.filter(r => !/^elite_/.test(r.strategy_name));
+      const fell = fresh.filter(r => /_fallback$/.test(r.strategy_name)).length;
+      const secs = (body.llm_ms / 1000).toFixed(1);
+      if (fell && fell === fresh.length) parts.push(`${state.brain} returned no usable code, so the built-in baseline ran instead (check the API key)`);
+      else if (fell) parts.push(`${state.brain} wrote ${fresh.length - fell} controllers in ${secs} s; ${fell} fell back to the baseline`);
+      else parts.push(`${state.brain} wrote ${fresh.length} controllers in ${secs} s`);
+    }
+    if (body.run_ms != null) parts.push(`all sandboxes ran in ${(body.run_ms / 1000).toFixed(1)} s`);
+    return parts.join(", ");
+  }
+
+  // ---------- actions ----------
+  async function call(path, opts, busyText) {
+    updateButtons(true);
+    const t0 = performance.now();
+    const tick = setInterval(() => status(busyText, `${((performance.now() - t0) / 1000).toFixed(0)} s`, "busy"), 250);
+    for (let i = 0; i < 4; i++) { const c = card(i); if (c) setPill(c, "running", "Running"); }
+    try {
+      const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, ...opts });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.detail || `Request failed (${res.status})`);
+      return body;
+    } finally {
+      clearInterval(tick);
+      updateButtons(false);
+    }
+  }
+
+  async function runRound1() {
+    if (REPLAY) { show("round1", "Round 1", state.round1); status("Round 1 (recorded run)", "Replaying the saved demo"); return; }
+    try {
+      const body = await call("/api/round1", {}, `${state.brain} is writing 4 strategies, then 4 Daytona sandboxes race them`);
+      state.round1 = body.results; state.round2 = null; state.rerun = null;
+      show("round1", "Round 1", body.results);
+      status("Round 1: four AI-written swarms, four isolated sandboxes", summaryLine(body));
+    } catch (e) { status("Round 1 did not run", e.message + ". Check the server log, then try again.", "error"); restoreCards(); }
+  }
+
+  async function evolve() {
+    if (REPLAY) { if (state.round2) { show("round2", "Round 2", state.round2); status("Round 2 (recorded run)", "Replaying the saved demo"); } return; }
+    try {
+      const body = await call("/api/evolve", {}, `${state.brain} is reading the failure logs and rewriting the top swarms`);
+      state.round2 = body.results; state.rerun = null;
+      show("round2", "Round 2", body.results);
+      status("Round 2: evolved from Round 1's failures", summaryLine(body));
+    } catch (e) { status("Evolution did not run", e.message + ".", "error"); restoreCards(); }
+  }
+
+  async function killRobot() {
+    if (REPLAY) { if (state.rerun) { show("rerun", "Robot 2 offline", state.rerun.results); status("Robot 2 offline at tick 40 (recorded run)", "Replaying the saved demo"); } return; }
+    try {
+      const body = await call("/api/rerun", { body: JSON.stringify({ kill_robot: { id: 2, tick: 40 }, walls: [] }) },
+                              "Rerunning the same swarms with robot 2 knocked offline at tick 40");
+      state.rerun = { results: body.results, config: body.config };
+      show("rerun", "Robot 2 offline", body.results);
+      status("Robot 2 went offline at tick 40; the surviving robots had to cover its area", summaryLine(body));
+    } catch (e) { status("The rerun did not run", e.message + ".", "error"); restoreCards(); }
+  }
+
+  function restoreCards() { if (view) show(view.key, view.label, view.results); }
+
+  $("btn-round1").onclick = runRound1;
+  $("btn-evolve").onclick = evolve;
+  $("btn-kill").onclick = killRobot;
+  $("btn-replay").onclick = () => view && play(view.results);
+  $("btn-export").onclick = () => { location.href = "/api/export"; };
+
+  // ---------- boot ----------
+  async function boot() {
+    buildCards(4);
+    try {
+      const res = await fetch(REPLAY ? "/api/demo" : "/api/state");
+      if (!res.ok) throw new Error(REPLAY ? "No saved demo yet. Run the demo once and save it first." : `Server returned ${res.status}`);
+      state = { ...state, ...(await res.json()) };
+      setSlotInfo();
+      if (REPLAY) {
+        status("Replay mode", "Showing the saved demo run; nothing is sent to Qwen or Daytona.");
+        document.querySelector("h1").insertAdjacentHTML("beforeend", ' <span class="replay-flag">Replay</span>');
+        state.round2 = state.round2 || null;
+        if (state.round1) show("round1", "Round 1", state.round1);
+      } else if (state.current === "round2" && state.round2) {
+        show("round2", "Round 2", state.round2);
+        status("Round 2 loaded", `${state.slots.length} Daytona sandboxes ready. ${state.brain} is the controller writer.`);
+      } else if (state.round1) {
+        show("round1", "Round 1", state.round1);
+        status("Round 1 loaded from the last run", `${state.slots.length} Daytona sandboxes ready. Press Evolve to improve it.`);
+      } else {
+        status(`${state.slots.length} sandboxes ready`, `Press Run Round 1 to have ${state.brain} write the first swarms.`);
+      }
+    } catch (e) { status("Could not reach the server", e.message, "error"); }
+    updateButtons();
+  }
+  boot();
+})();
+</script>
+</body>
+</html>

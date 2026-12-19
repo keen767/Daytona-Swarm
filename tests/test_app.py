@@ -108,6 +108,20 @@ def test_save_and_load_demo(make_client):
     assert len(demo["round1"]) == 4
 
 
+class OfflineRunner(LocalRunner):
+    async def setup(self, n):
+        raise ConnectionError("no network")
+
+
+def test_startup_survives_daytona_being_unreachable(tmp_path):  # replay mode must work offline
+    app = create_app(runner=OfflineRunner(), llm=(FakeLLM(WEAK), "m"), data_dir=tmp_path)
+    with TestClient(app) as client:
+        state = client.get("/api/state").json()
+        assert state["runner"] == "LocalRunner" and len(state["slots"]) == 4
+        assert "no network" in state["runner_note"]
+        assert client.post("/api/round1").status_code == 200
+
+
 def test_index_is_served(make_client):
     client, _ = make_client()
     with client:

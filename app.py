@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -15,9 +16,10 @@ from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 import llm
-from runner import make_runner, run_all
+from runner import LocalRunner, make_runner, run_all
 
 ROOT = Path(__file__).resolve().parent
+log = logging.getLogger("swarmforge.app")
 load_dotenv(ROOT / ".env")
 
 N_SANDBOXES = 4
@@ -51,8 +53,15 @@ def create_app(runner=None, llm=None, data_dir: Path | None = None) -> FastAPI: 
 
     @asynccontextmanager
     async def lifespan(_app):
-        state["runner"] = runner or make_runner()
-        slots = await state["runner"].setup(N_SANDBOXES)
+        state["runner_note"] = ""
+        try:
+            state["runner"] = runner or make_runner()
+            slots = await state["runner"].setup(N_SANDBOXES)
+        except Exception as e:  # noqa: BLE001 - no network must not stop replay mode
+            state["runner_note"] = f"Daytona unavailable ({type(e).__name__}: {e}); running locally"
+            log.warning(state["runner_note"])
+            state["runner"] = LocalRunner()
+            slots = await state["runner"].setup(N_SANDBOXES)
         state["slots"] = [s.to_json() for s in slots]
         saved = data_dir / "round1.json"
         if saved.exists():
@@ -86,7 +95,7 @@ def create_app(runner=None, llm=None, data_dir: Path | None = None) -> FastAPI: 
     async def get_state():
         return {"slots": state["slots"], "round1": state["round1"], "round2": state["round2"],
                 "current": state["current"], "rerun": state["rerun"], "brain": llm_label(),
-                "runner": type(state["runner"]).__name__}
+                "runner": type(state["runner"]).__name__, "runner_note": state.get("runner_note", "")}
 
     @app.post("/api/round1")
     async def round1():

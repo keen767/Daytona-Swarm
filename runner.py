@@ -101,10 +101,34 @@ class DaytonaRunner:
         self.sandboxes: list = []
         self.slots: list[SlotInfo] = []
 
+    LABEL = {"app": "swarmforge"}
+
+    def _stale(self) -> list:
+        return [s for s in self.client.list() if (getattr(s, "labels", None) or {}).get("app") == "swarmforge"]
+
+    async def _delete_quietly(self, sandboxes: list) -> None:
+        await asyncio.gather(*(asyncio.to_thread(self.client.delete, s) for s in sandboxes),
+                             return_exceptions=True)
+
     async def setup(self, n: int) -> list[SlotInfo]:
+        from daytona.v0 import CreateSandboxFromSnapshotParams
+
+        # Sandboxes left by a server that was killed without shutdown: remove them first, since
+        # they count against the account's CPU limit.
+        try:
+            await self._delete_quietly(await asyncio.to_thread(self._stale))
+        except Exception:  # noqa: BLE001 - cleanup is best effort
+            pass
+        params = CreateSandboxFromSnapshotParams(
+            labels=self.LABEL,
+            network_block_all=True,   # untrusted AI code gets no network at all
+            auto_stop_interval=30,    # minutes idle before stopping...
+            ephemeral=True,           # ...and stopped sandboxes are deleted, so nothing leaks
+        )
+
         async def one(i: int):
             t0 = time.perf_counter()
-            sb = await asyncio.to_thread(self.client.create)
+            sb = await asyncio.to_thread(self.client.create, params)
             create_ms = _ms(t0)
             await asyncio.to_thread(sb.fs.upload_file, SIM_SRC.encode("utf-8"), "sim.py")
             return sb, SlotInfo(i, sb.id, create_ms)

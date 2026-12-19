@@ -243,7 +243,7 @@ def evaluate(choose_move, walls=(), kill_robot=None, noise: float = 0.0, seeds=S
     out["total_targets"] = NUM_TARGETS
     out["seed_scores"] = [score(r) for r in runs]
     out["score"] = round(sum(out["seed_scores"]) / len(runs))
-    out["fail_summary"] = _fail_summary(runs[0])
+    out["fail_summary"] = "On the map shown: " + _fail_summary(runs[0])
     out["frames"] = runs[0]["frames"]
     out["map"] = _map_json(grids[0])
     return out
