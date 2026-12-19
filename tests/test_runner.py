@@ -36,3 +36,67 @@ async def test_config_reaches_the_simulator():
     await r.setup(1)
     out = await r.run(0, "fb", FALLBACK_SRC, {"walls": [], "kill_robot": {"id": 2, "tick": 0}, "noise": 0.0})
     assert out["frames"][0]["robots"][2] is None
+
+
+async def test_string_hashing_is_reproducible_across_runs():  # review #1: PYTHONHASHSEED pinned
+    code = ("MOVES = ['N', 'S', 'E', 'W']\n"
+            "def choose_move(robot_id, pos, local_view, shared_visited, teammates, mem):\n"
+            "    return MOVES[hash(f'{robot_id}-{pos}') % 4]\n")
+    r = LocalRunner()
+    await r.setup(1)
+    scores = [(await r.run(0, "h", code, CFG))["score"] for _ in range(3)]
+    assert len(set(scores)) == 1
+
+
+class _FakeSandbox:
+    def __init__(self, sid, fail_exec=False):
+        self.id, self.fail_exec, self.uploads = sid, fail_exec, []
+        self.fs = type("FS", (), {"upload_file": lambda _s, data, path: self.uploads.append(path)})()
+        sb = self
+
+        class Proc:
+            def exec(self, cmd, cwd=None, env=None, timeout=None):
+                if sb.fail_exec:
+                    raise RuntimeError("Sandbox not found")
+                return type("R", (), {"result": '{"status": "completed", "score": 7, "frames": []}', "exit_code": 0})()
+        self.process = Proc()
+
+
+class _FakeDaytona:
+    def __init__(self, fail_first_exec=False, fail_create_at=None):
+        self.created, self.deleted = [], []
+        self.fail_first_exec, self.fail_create_at = fail_first_exec, fail_create_at
+
+    def list(self):
+        return []
+
+    def create(self, params=None, timeout=60):
+        n = len(self.created)
+        if self.fail_create_at is not None and n == self.fail_create_at:
+            raise RuntimeError("quota")
+        sb = _FakeSandbox(f"sb{n}", fail_exec=self.fail_first_exec and n == 0)
+        self.created.append(sb)
+        return sb
+
+    def delete(self, sb, timeout=60):
+        self.deleted.append(sb.id)
+
+
+async def test_vanished_sandbox_is_recreated_and_run_retried():  # review #2
+    from runner import DaytonaRunner
+    fake = _FakeDaytona(fail_first_exec=True)
+    r = DaytonaRunner(client=fake)
+    await r.setup(1)
+    out = await r.run(0, "fb", FALLBACK_SRC, CFG)
+    assert out["status"] == "completed" and out["sandbox_id"] == "sb1"
+    assert "sim.py" in fake.created[1].uploads
+
+
+async def test_partial_setup_failure_deletes_created_sandboxes():  # review #9
+    from runner import DaytonaRunner
+    fake = _FakeDaytona(fail_create_at=2)
+    r = DaytonaRunner(client=fake)
+    import pytest
+    with pytest.raises(RuntimeError):
+        await r.setup(4)
+    assert sorted(fake.deleted) == sorted(sb.id for sb in fake.created)

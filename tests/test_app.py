@@ -119,7 +119,61 @@ def test_startup_survives_daytona_being_unreachable(tmp_path):  # replay mode mu
         state = client.get("/api/state").json()
         assert state["runner"] == "LocalRunner" and len(state["slots"]) == 4
         assert "no network" in state["runner_note"]
+        assert client.post("/api/round1").status_code == 503  # review #4: no LLM code on the host by surprise
+
+
+def test_local_fallback_can_be_allowed_explicitly(tmp_path, monkeypatch):
+    monkeypatch.setenv("ALLOW_LOCAL_EXEC", "1")
+    app = create_app(runner=OfflineRunner(), llm=(FakeLLM(WEAK), "m"), data_dir=tmp_path)
+    with TestClient(app) as client:
         assert client.post("/api/round1").status_code == 200
+
+
+class SlowRunner(LocalRunner):
+    async def setup(self, n):
+        import asyncio
+        await asyncio.sleep(5)
+        return await super().setup(n)
+
+
+def test_startup_does_not_hang_on_a_stalled_network(tmp_path, monkeypatch):  # review #7
+    import app as app_module
+    monkeypatch.setattr(app_module, "SETUP_TIMEOUT_S", 0.5)
+    with TestClient(create_app(runner=SlowRunner(), llm=(FakeLLM(WEAK), "m"), data_dir=tmp_path)) as client:
+        assert "TimeoutError" in client.get("/api/state").json()["runner_note"]
+
+
+def test_round2_is_padded_to_four_when_round1_all_crashed():  # review #5
+    r1 = [{"strategy_name": "c", "code": "C", "score": 0, "status": "crashed"}]
+    out = build_round2(r1, [])
+    assert len(out) == 4 and all("choose_move" in code for _, code in out)
+
+
+class ElitePenaltyRunner(LocalRunner):
+    """Simulates a nondeterministic elite that scores lower when re-run."""
+    async def run(self, slot, name, code, config, timeout_s=30):
+        out = await super().run(slot, name, code, config, timeout_s)
+        if name.startswith("elite_"):
+            out["score"] -= 500
+        return out
+
+
+def test_elite_never_scores_below_its_round1_result(tmp_path):  # review #1 belt-and-braces
+    app = create_app(runner=ElitePenaltyRunner(), llm=(FakeLLM(WEAK), "m"), data_dir=tmp_path)
+    with TestClient(app) as client:
+        r1 = client.post("/api/round1").json()["results"]
+        r2 = client.post("/api/evolve").json()["results"]
+    assert r2[0]["strategy_name"].startswith("elite_")
+    assert r2[0]["score"] == max(x["score"] for x in r1)
+
+
+def test_rerun_rejects_malformed_walls(make_client):  # review #10
+    client, _ = make_client()
+    with client:
+        client.post("/api/round1")
+        assert client.post("/api/rerun", json={"walls": "abc"}).status_code == 400
+        assert client.post("/api/rerun", json={"walls": [[1]]}).status_code == 400
+        assert client.post("/api/rerun", json={"walls": [[5, 5]], "kill_robot": {"id": "x"}}).status_code == 400
 
 
 def test_3d_assets_are_served_locally(make_client):  # 3D view must work with no internet (replay mode)

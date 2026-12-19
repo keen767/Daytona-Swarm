@@ -88,3 +88,9 @@ def test_make_client_reads_provider_env(monkeypatch, provider, url_var):
     assert str(client.base_url).startswith("http://example.test/v1")
     assert model == ("qm" if provider == "qwen" else "nm")
     assert llm.provider_label() in ("Qwen Cloud", "Nosana")
+
+
+def test_llm_client_fails_fast_on_stage(monkeypatch):  # review #6
+    monkeypatch.setenv("LLM_PROVIDER", "qwen")
+    client, _ = make_client()
+    assert client.timeout == 40 and client.max_retries == 0

@@ -124,3 +124,34 @@ def test_cli_reports_crash_on_bad_import(tmp_path):  # Review Focus 3
 def test_cli_reports_crash_on_missing_function(tmp_path):  # Review Focus 3
     out = _run_cli(tmp_path, "x = 1\n")
     assert out["status"] == "crashed"
+
+
+# ---- final-review fixes ----
+def test_unhashable_return_is_an_error_not_a_crash():  # review #3, Focus 1
+    m = run_episode(lambda *a: ["N"], generate_map(0), seed=0, max_ticks=2)
+    assert m["controller_errors"] == 4 * 2
+
+
+def test_system_exit_in_controller_is_an_error_not_a_crash():  # review #11
+    def bye(*a):
+        raise SystemExit(1)
+    m = run_episode(bye, generate_map(0), seed=0, max_ticks=2)
+    assert m["controller_errors"] == 4 * 2
+
+
+def test_controller_using_global_random_is_reproducible():  # review #1: elitism needs determinism
+    import random
+
+    def wander(*a):
+        return random.choice(["N", "S", "E", "W"])
+    assert evaluate(wander)["score"] == evaluate(wander)["score"]
+
+
+def test_malformed_walls_are_ignored():  # review #10
+    g = generate_map(0, extra_walls=[[1], ["a", "b"], None, [5, 5, 5], "xy"])
+    assert len(g.targets) == 5
+
+
+def test_absurd_kill_tick_does_not_crash():  # review #10
+    m = run_episode(stay, generate_map(0), seed=0, kill_robot={"id": 2, "tick": 1e400}, max_ticks=3)
+    assert m["ticks"] == 3

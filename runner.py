@@ -20,6 +20,8 @@ from sim import crashed_result
 
 ROOT = Path(__file__).resolve().parent
 SIM_SRC = (ROOT / "sim.py").read_text(encoding="utf-8")
+# Pin string hashing so a controller that iterates sets/dicts of strings replays identically.
+SANDBOX_ENV = {"PYTHONHASHSEED": "0"}
 
 
 @dataclass
@@ -75,8 +77,9 @@ class LocalRunner:
         (d / "controller.py").write_text(code, encoding="utf-8")
         (d / "config.json").write_text(json.dumps({**config, "strategy_name": name}), encoding="utf-8")
         t0 = time.perf_counter()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")} | SANDBOX_ENV
         proc = await asyncio.create_subprocess_exec(
-            sys.executable, "-I", "sim.py", "config.json", cwd=str(d),
+            sys.executable, "-s", "-P", "sim.py", "config.json", cwd=str(d), env=env,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         try:
             stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
@@ -94,14 +97,17 @@ class LocalRunner:
 class DaytonaRunner:
     """One Daytona sandbox per slot; sim.py uploaded once, controller.py per run."""
 
-    def __init__(self) -> None:
-        from daytona import Daytona  # imported lazily so tests never need the SDK or a key
+    LABEL = {"app": "swarmforge"}
 
-        self.client = Daytona().v0
+    def __init__(self, client=None) -> None:
+        if client is None:
+            from daytona import Daytona  # imported lazily so tests never need the SDK or a key
+
+            client = Daytona().v0
+        self.client = client
         self.sandboxes: list = []
         self.slots: list[SlotInfo] = []
-
-    LABEL = {"app": "swarmforge"}
+        self.params = None
 
     def _stale(self) -> list:
         return [s for s in self.client.list() if (getattr(s, "labels", None) or {}).get("app") == "swarmforge"]
@@ -109,6 +115,17 @@ class DaytonaRunner:
     async def _delete_quietly(self, sandboxes: list) -> None:
         await asyncio.gather(*(asyncio.to_thread(self.client.delete, s) for s in sandboxes),
                              return_exceptions=True)
+
+    async def _create(self, i: int):
+        t0 = time.perf_counter()
+        sb = await asyncio.to_thread(self.client.create, self.params)
+        create_ms = _ms(t0)
+        try:
+            await asyncio.to_thread(sb.fs.upload_file, SIM_SRC.encode("utf-8"), "sim.py")
+        except Exception:
+            await self._delete_quietly([sb])
+            raise
+        return sb, SlotInfo(i, sb.id, create_ms)
 
     async def setup(self, n: int) -> list[SlotInfo]:
         from daytona.v0 import CreateSandboxFromSnapshotParams
@@ -119,47 +136,55 @@ class DaytonaRunner:
             await self._delete_quietly(await asyncio.to_thread(self._stale))
         except Exception:  # noqa: BLE001 - cleanup is best effort
             pass
-        params = CreateSandboxFromSnapshotParams(
+        self.params = CreateSandboxFromSnapshotParams(
             labels=self.LABEL,
             network_block_all=True,   # untrusted AI code gets no network at all
             auto_stop_interval=30,    # minutes idle before stopping...
             ephemeral=True,           # ...and stopped sandboxes are deleted, so nothing leaks
         )
-
-        async def one(i: int):
-            t0 = time.perf_counter()
-            sb = await asyncio.to_thread(self.client.create, params)
-            create_ms = _ms(t0)
-            await asyncio.to_thread(sb.fs.upload_file, SIM_SRC.encode("utf-8"), "sim.py")
-            return sb, SlotInfo(i, sb.id, create_ms)
-
-        pairs = await asyncio.gather(*(one(i) for i in range(n)))
-        self.sandboxes = [sb for sb, _ in pairs]
-        self.slots = [info for _, info in pairs]
+        results = await asyncio.gather(*(self._create(i) for i in range(n)), return_exceptions=True)
+        errors = [r for r in results if isinstance(r, BaseException)]
+        if errors:  # don't leak the sandboxes that did start; they hold CPU quota
+            await self._delete_quietly([r[0] for r in results if not isinstance(r, BaseException)])
+            raise errors[0]
+        self.sandboxes = [sb for sb, _ in results]
+        self.slots = [info for _, info in results]
         return self.slots
 
+    async def _exec(self, slot: int, name: str, code: str, config: dict, timeout_s: int):
+        sb = self.sandboxes[slot]
+        await asyncio.to_thread(sb.fs.upload_file, code.encode("utf-8"), "controller.py")
+        cfg = json.dumps({**config, "strategy_name": name}).encode("utf-8")
+        await asyncio.to_thread(sb.fs.upload_file, cfg, "config.json")
+        return await asyncio.wait_for(
+            asyncio.to_thread(sb.process.exec, "python3 sim.py config.json", None, SANDBOX_ENV, timeout_s),
+            timeout=timeout_s + 15)
+
     async def run(self, slot: int, name: str, code: str, config: dict, timeout_s: int = 30) -> dict:
-        sb, info = self.sandboxes[slot], self.slots[slot]
         t0 = time.perf_counter()
-        try:
-            await asyncio.to_thread(sb.fs.upload_file, code.encode("utf-8"), "controller.py")
-            cfg = json.dumps({**config, "strategy_name": name}).encode("utf-8")
-            await asyncio.to_thread(sb.fs.upload_file, cfg, "config.json")
-            res = await asyncio.wait_for(
-                asyncio.to_thread(sb.process.exec, "python3 sim.py config.json", None, None, timeout_s),
-                timeout=timeout_s + 15)
-        except asyncio.TimeoutError:
-            return _finish("", None, name, info, _ms(t0), config, f"Timeout after {timeout_s}s")
-        except Exception as e:  # noqa: BLE001 - a sandbox failure must not sink the other runs
-            msg = str(e)
-            if "timeout" in msg.lower() or "timed out" in msg.lower():
-                msg = f"Timeout after {timeout_s}s"
-            return _finish("", None, name, info, _ms(t0), config, f"{type(e).__name__}: {msg}"[:300])
-        return _finish(res.result, res.exit_code, name, info, _ms(t0), config)
+        for attempt in (1, 2):
+            try:
+                res = await self._exec(slot, name, code, config, timeout_s)
+                return _finish(res.result, res.exit_code, name, self.slots[slot], _ms(t0), config)
+            except asyncio.TimeoutError:
+                return _finish("", None, name, self.slots[slot], _ms(t0), config, f"Timeout after {timeout_s}s")
+            except Exception as e:  # noqa: BLE001 - a sandbox failure must not sink the other runs
+                msg = str(e)
+                if "timeout" in msg.lower() or "timed out" in msg.lower():
+                    return _finish("", None, name, self.slots[slot], _ms(t0), config, f"Timeout after {timeout_s}s")
+                if attempt == 2:
+                    return _finish("", None, name, self.slots[slot], _ms(t0), config,
+                                   f"{type(e).__name__}: {msg}"[:300])
+                # The sandbox may have been auto-stopped/deleted while idle: replace it and retry once.
+                try:
+                    await self._delete_quietly([self.sandboxes[slot]])
+                    self.sandboxes[slot], self.slots[slot] = await self._create(slot)
+                except Exception as e2:  # noqa: BLE001
+                    return _finish("", None, name, self.slots[slot], _ms(t0), config,
+                                   f"{type(e2).__name__}: {e2}"[:300])
 
     async def close(self) -> None:
-        await asyncio.gather(*(asyncio.to_thread(self.client.delete, sb) for sb in self.sandboxes),
-                             return_exceptions=True)
+        await self._delete_quietly(self.sandboxes)
 
 
 async def run_all(runner, candidates: list[tuple[str, str]], config: dict, timeout_s: int = 30) -> list[dict]:
@@ -168,4 +193,5 @@ async def run_all(runner, candidates: list[tuple[str, str]], config: dict, timeo
 
 
 def make_runner():
-    return DaytonaRunner() if os.environ.get("RUNNER", "local").lower() == "daytona" else LocalRunner()
+    """Daytona unless RUNNER=local is set explicitly: LLM-written code should not run on the host by default."""
+    return LocalRunner() if os.environ.get("RUNNER", "daytona").lower() == "local" else DaytonaRunner()

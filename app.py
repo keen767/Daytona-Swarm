@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -24,6 +25,7 @@ log = logging.getLogger("swarmforge.app")
 load_dotenv(ROOT / ".env")
 
 N_SANDBOXES = 4
+SETUP_TIMEOUT_S = 45
 BASE_CONFIG = {"walls": [], "kill_robot": None, "noise": 0.0}
 
 
@@ -34,7 +36,22 @@ def build_round2(round1: list[dict], mutations: list[tuple[str, str]]) -> list[t
         elite = (f"elite_{best['strategy_name']}", best["code"])
     else:
         elite = ("elite_fallback", llm.FALLBACK_SRC)
-    return [elite] + list(mutations[: N_SANDBOXES - 1])
+    out = [elite] + list(mutations[: N_SANDBOXES - 1])
+    while len(out) < N_SANDBOXES:  # keep all four sandboxes busy even if the LLM produced nothing
+        out.append((f"baseline_{len(out)}", llm.FALLBACK_SRC))
+    return out
+
+
+def _validate_rerun(body: dict) -> dict:
+    walls = body.get("walls") or []
+    if not isinstance(walls, list) or not all(
+            isinstance(w, list) and len(w) == 2 and all(isinstance(v, int) and 0 <= v < 20 for v in w) for w in walls):
+        raise HTTPException(400, "walls must be a list of [x, y] cells with 0 <= x, y < 20")
+    kill = body.get("kill_robot")
+    if kill is not None and not (isinstance(kill, dict) and isinstance(kill.get("id"), int)
+                                 and isinstance(kill.get("tick", 0), int) and 0 <= kill.get("tick", 0) <= 200):
+        raise HTTPException(400, "kill_robot must be null or {\"id\": int, \"tick\": 0-200}")
+    return {"walls": walls, "kill_robot": kill, "noise": 0.0}
 
 
 def _ms(t0: float) -> int:
@@ -55,13 +72,15 @@ def create_app(runner=None, llm=None, data_dir: Path | None = None) -> FastAPI: 
     @asynccontextmanager
     async def lifespan(_app):
         state["runner_note"] = ""
+        state["local_fallback"] = False
         try:
             state["runner"] = runner or make_runner()
-            slots = await state["runner"].setup(N_SANDBOXES)
+            slots = await asyncio.wait_for(state["runner"].setup(N_SANDBOXES), SETUP_TIMEOUT_S)
         except Exception as e:  # noqa: BLE001 - no network must not stop replay mode
             state["runner_note"] = f"Daytona unavailable ({type(e).__name__}: {e}); running locally"
             log.warning(state["runner_note"])
             state["runner"] = LocalRunner()
+            state["local_fallback"] = True
             slots = await state["runner"].setup(N_SANDBOXES)
         state["slots"] = [s.to_json() for s in slots]
         saved = data_dir / "round1.json"
@@ -86,6 +105,13 @@ def create_app(runner=None, llm=None, data_dir: Path | None = None) -> FastAPI: 
             r["code"] = code
         return results, _ms(t0)
 
+    def _guard_host():
+        # Daytona fell back to local processes: refuse to run LLM-written code on this machine
+        # unless the operator opted in explicitly.
+        if state.get("local_fallback") and os.environ.get("ALLOW_LOCAL_EXEC") != "1":
+            raise HTTPException(503, "Daytona is unavailable, so AI-written code will not run on this laptop. "
+                                     "Use ?mode=replay, fix the Daytona connection and restart, or set ALLOW_LOCAL_EXEC=1.")
+
     def _current():
         return state["round2"] if state["current"] == "round2" else state["round1"]
 
@@ -103,6 +129,7 @@ def create_app(runner=None, llm=None, data_dir: Path | None = None) -> FastAPI: 
     async def round1():
         if busy.locked():
             raise HTTPException(409, "A run is already in progress")
+        _guard_host()
         async with busy:
             client, model = _llm()
             t0 = time.perf_counter()
@@ -119,6 +146,7 @@ def create_app(runner=None, llm=None, data_dir: Path | None = None) -> FastAPI: 
             raise HTTPException(400, "Run Round 1 first")
         if busy.locked():
             raise HTTPException(409, "A run is already in progress")
+        _guard_host()
         async with busy:
             client, model = _llm()
             done = [r for r in state["round1"] if r.get("status") == "completed"]
@@ -128,6 +156,11 @@ def create_app(runner=None, llm=None, data_dir: Path | None = None) -> FastAPI: 
             llm_ms = _ms(t0)
             candidates = build_round2(state["round1"], mutations)
             results, run_ms = await _run(candidates, BASE_CONFIG)
+            # Elitism guarantee: if the kept winner did worse on re-run (nondeterminism, sandbox hiccup),
+            # show its Round 1 result instead, so Round 2's best can never drop below Round 1's.
+            if done and (results[0].get("status") != "completed" or results[0]["score"] < top[0]["score"]):
+                kept = dict(top[0], strategy_name=candidates[0][0], code=candidates[0][1], carried_from_round1=True)
+                results[0] = kept
             state.update(round2=results, rerun=None, current="round2")
             return {"round": "round2", "results": results, "llm_ms": llm_ms, "run_ms": run_ms}
 
@@ -138,7 +171,8 @@ def create_app(runner=None, llm=None, data_dir: Path | None = None) -> FastAPI: 
             raise HTTPException(400, "Run Round 1 first")
         if busy.locked():
             raise HTTPException(409, "A run is already in progress")
-        config = {"walls": body.get("walls") or [], "kill_robot": body.get("kill_robot"), "noise": 0.0}
+        config = _validate_rerun(body)
+        _guard_host()
         async with busy:
             candidates = [(r["strategy_name"], r["code"]) for r in current]
             results, run_ms = await _run(candidates, config)

@@ -70,8 +70,13 @@ def generate_map(seed: int, extra_walls=()) -> GridMap:
         if len(candidates) >= NUM_TARGETS:
             targets = rng.sample(candidates, NUM_TARGETS)
             break
-    for c in extra_walls:
-        c = (int(c[0]), int(c[1]))
+    for c in extra_walls or ():
+        try:
+            if len(c) != 2:
+                continue
+            c = (int(c[0]), int(c[1]))
+        except (TypeError, ValueError, OverflowError):
+            continue  # malformed wall entries are ignored, never fatal
         if _in_grid(c) and c not in STARTS and c not in targets:
             walls.add(c)
     return GridMap(walls=walls, targets=targets, starts=list(STARTS))
@@ -105,6 +110,7 @@ def _local_view(grid: GridMap, pos, occupied: set, unfound: set, rng, noise: flo
 def run_episode(choose_move, grid: GridMap, seed: int, kill_robot: dict | None = None,
                 noise: float = 0.0, max_ticks: int = MAX_TICKS) -> dict:
     rng = random.Random(seed * 7919 + 1)
+    random.seed(seed)  # controllers that use the global random module replay identically (elitism relies on it)
     n = len(grid.starts)
     pos = list(grid.starts)
     alive = [True] * n
@@ -120,7 +126,7 @@ def run_episode(choose_move, grid: GridMap, seed: int, kill_robot: dict | None =
     if isinstance(kill_robot, dict):
         try:
             kill_id, kill_tick = int(kill_robot.get("id")), int(kill_robot.get("tick", 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             kill_id = None
 
     for tick in range(max_ticks):
@@ -136,9 +142,11 @@ def run_episode(choose_move, grid: GridMap, seed: int, kill_robot: dict | None =
             view = _local_view(grid, pos[i], occupied - {pos[i]}, unfound, rng, noise)
             try:
                 mv = choose_move(i, pos[i], view, set(visited), mates, mems[i])
-            except Exception:
+            except KeyboardInterrupt:
+                raise
+            except BaseException:  # includes SystemExit from exit() in controller code
                 mv = None
-            if mv not in MOVES:
+            if not isinstance(mv, str) or mv not in MOVES:
                 errors += 1
                 mv = "STAY"
             dx, dy = MOVES[mv]

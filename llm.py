@@ -110,7 +110,8 @@ def make_client() -> tuple[AsyncOpenAI, str]:
         key, url, model = (os.environ.get("QWEN_API_KEY") or "missing",
                            os.environ.get("QWEN_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"),
                            os.environ.get("QWEN_MODEL", "qwen-plus"))
-    return AsyncOpenAI(api_key=key, base_url=url, timeout=90, max_retries=1), model
+    # Fail fast on stage: a stalled endpoint falls back to the baseline instead of eating the demo slot.
+    return AsyncOpenAI(api_key=key, base_url=url, timeout=40, max_retries=0), model
 
 
 async def _ask(client, model: str, user_prompt: str, name: str) -> tuple[str, str]:
