@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+daytona
+openai
+python-dotenv
+pytest
+pytest-asyncio
+httpx

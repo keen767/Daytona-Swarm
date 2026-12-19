@@ -1,0 +1,6 @@
+.env
+__pycache__/
+.venv/
+.superpowers/
+.pytest_cache/
+round1.json
